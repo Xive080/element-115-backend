@@ -1,0 +1,140 @@
+31,41d30
+< // OLA 10: menu de ajustes/pausa original (h10_settings.cpp). Debiles: sin H10 en el build la app sigue como antes.
+< extern bool g_h10MenuOpen __attribute__((weak));
+< extern void (*g_h10TouchFn)(int, float, float) __attribute__((weak));   // fase 0 abajo 1 mover 2 arriba; fracciones de la zona de juego
+< extern void (*g_h10ToggleFn)() __attribute__((weak));                    // abre la pausa original / cierra el menu
+< extern void (*g_h10PadFn)(int) __attribute__((weak));                    // 0 arriba 1 abajo 2 izq 3 der 4 A 5 B(atras) 6 START
+< extern void (*g_h10RestartApp)() __attribute__((weak));
+< extern void (*g_h10QuitApp)() __attribute__((weak));
+< extern float g_h10SafeFrac[4] __attribute__((weak));                     // zona segura en fracciones de la zona de juego (izq, arriba, der, abajo)
+< extern float g_h10Dpi __attribute__((weak));
+< static bool H10() { return &g_h10MenuOpen && &g_h10TouchFn && g_h10TouchFn; }
+< static bool H10Open() { return H10() && g_h10MenuOpen; }
+57a47
+> static bool g_ds = false; static int g_winW, g_winH;
+101,142d90
+< // OLA 10: zona segura para los menus, leida del sistema en tiempo de ejecucion (sin medidas fijas de ningun movil): recorte (DisplayCutout),
+< // esquinas redondeadas (API 31: radio * (1 - 1/sqrt 2) hacia dentro en los dos lados de la esquina) y gestos obligatorios (API 29; con
+< // inmersivo las barras de sistema estan ocultas, la barra de gestos no). Se toma el maximo por lado y se pasa en fracciones de la zona de
+< // juego (DS: mitad de arriba, abajo no hay borde fisico). Vale para cualquier aspecto y las dos rotaciones apaisadas (los insets vienen ya
+< // girados). Se vuelve a leer tras girar/plegar. Sin datos, h10 aplica su margen minimo (2 % del lado corto).
+< static int g_winW, g_winH; static bool g_ds;
+< static void H10ReadSafe(ANativeActivity *a)
+< {
+<     if (!&g_h10SafeFrac) return;
+<     JavaVM *vm = a->vm; JNIEnv *e; if (vm->AttachCurrentThread(&e, nullptr) != 0) return;
+<     float s[4] = {};
+<     jobject act = a->clazz; jclass ca = e->GetObjectClass(act);
+<     jobject win = e->CallObjectMethod(act, e->GetMethodID(ca, "getWindow", "()Landroid/view/Window;"));
+<     jobject dec = (!Exc(e) && win) ? e->CallObjectMethod(win, e->GetMethodID(e->GetObjectClass(win), "getDecorView", "()Landroid/view/View;")) : nullptr;
+<     jobject ins = (!Exc(e) && dec) ? e->CallObjectMethod(dec, e->GetMethodID(e->GetObjectClass(dec), "getRootWindowInsets", "()Landroid/view/WindowInsets;")) : nullptr;
+<     if (!Exc(e) && ins) {
+<         jclass ci = e->GetObjectClass(ins);
+<         jmethodID mc = e->GetMethodID(ci, "getDisplayCutout", "()Landroid/view/DisplayCutout;"); Exc(e);
+<         jobject cut = mc ? e->CallObjectMethod(ins, mc) : nullptr; Exc(e);
+<         if (cut) { jclass cc = e->GetObjectClass(cut); const char *n[4] = { "getSafeInsetLeft", "getSafeInsetTop", "getSafeInsetRight", "getSafeInsetBottom" };
+<             for (int i = 0; i < 4; ++i) { jmethodID m = e->GetMethodID(cc, n[i], "()I"); if (Exc(e) || !m) continue; float v = (float)e->CallIntMethod(cut, m); if (!Exc(e) && v > s[i]) s[i] = v; } }
+<         jmethodID mg = e->GetMethodID(ci, "getMandatorySystemGestureInsets", "()Landroid/graphics/Insets;"); if (Exc(e)) mg = nullptr;   // API 29
+<         jobject gi = mg ? e->CallObjectMethod(ins, mg) : nullptr; Exc(e);
+<         if (gi) { jclass cg = e->GetObjectClass(gi); const char *f[4] = { "left", "top", "right", "bottom" };
+<             for (int i = 0; i < 4; ++i) { jfieldID fd = e->GetFieldID(cg, f[i], "I"); if (Exc(e) || !fd) continue; float v = (float)e->GetIntField(gi, fd); if (v > s[i]) s[i] = v; } }
+<         jmethodID mr = e->GetMethodID(ci, "getRoundedCorner", "(I)Landroid/view/RoundedCorner;"); if (Exc(e)) mr = nullptr;   // API 31
+<         for (int pos = 0; mr && pos < 4; ++pos) {   // 0 arriba-izq 1 arriba-der 2 abajo-der 3 abajo-izq
+<             jobject rc = e->CallObjectMethod(ins, mr, pos); if (Exc(e) || !rc) continue;
+<             jmethodID gr = e->GetMethodID(e->GetObjectClass(rc), "getRadius", "()I"); if (Exc(e) || !gr) continue;
+<             const float d = (float)e->CallIntMethod(rc, gr) * 0.293f; if (Exc(e)) continue;
+<             const int sx = (pos == 0 || pos == 3) ? 0 : 2, sy = pos < 2 ? 1 : 3; if (d > s[sx]) s[sx] = d; if (d > s[sy]) s[sy] = d;
+<         }
+<     }
+<     vm->DetachCurrentThread();
+<     // a fracciones de la zona de juego (en DS el juego es la mitad de arriba: abajo esta la capa de controles, no un borde)
+<     const float gw = (float)(g_winW > 0 ? g_winW : 1), gh = (float)(g_ds ? g_winH / 2 : (g_winH > 0 ? g_winH : 1));
+<     if (g_ds) s[3] = 0;
+<     for (int i = 0; i < 4; ++i) g_h10SafeFrac[i] = s[i] / (i & 1 ? gh : gw);
+<     LOG("zona segura (px) L=%.0f T=%.0f R=%.0f B=%.0f en %dx%d%s", s[0], s[1], s[2], s[3], g_winW, g_winH, g_ds ? " (DS: mitad de arriba)" : "");
+< }
+< static double g_safeAt;   // tras un giro/plegado los insets nuevos llegan un poco despues: se releen a los 400 ms
+< 
+160c108
+<     case APP_CMD_WINDOW_RESIZED: case APP_CMD_CONTENT_RECT_CHANGED: case APP_CMD_CONFIG_CHANGED: ApplyOrientation(app); g_safeAt = NowMs() + 400; LOG("cambio de tamano/config cmd=%d", cmd); break;
+---
+>     case APP_CMD_WINDOW_RESIZED: case APP_CMD_CONTENT_RECT_CHANGED: case APP_CMD_CONFIG_CHANGED: ApplyOrientation(app); LOG("cambio de tamano/config cmd=%d", cmd); break;
+261,301d208
+< // OLA 10: mando en los menus (D-pad / cruceta como ejes HAT / stick izquierdo): flanco por direccion, sin repeticion
+< static int g_padDir = -1;
+< static bool H10PadMotion(AInputEvent *ev)
+< {
+<     if (!H10() || !&g_h10PadFn || !g_h10PadFn) return false;
+<     const int32_t src = AInputEvent_getSource(ev);
+<     if ((src & AINPUT_SOURCE_JOYSTICK) != AINPUT_SOURCE_JOYSTICK && (src & AINPUT_SOURCE_GAMEPAD) != AINPUT_SOURCE_GAMEPAD) return false;
+<     if (!H10Open()) return true;   // en juego el mando no mueve nada todavia (y no debe colarse como toque)
+<     float x = AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_HAT_X, 0), y = AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_HAT_Y, 0);
+<     if (fabsf(x) < 0.5f && fabsf(y) < 0.5f) { x = AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_X, 0); y = AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_Y, 0); }
+<     int dir = -1; if (fabsf(y) >= fabsf(x)) { if (y < -0.6f) dir = 0; else if (y > 0.6f) dir = 1; } else { if (x < -0.6f) dir = 2; else if (x > 0.6f) dir = 3; }
+<     if (dir != g_padDir && dir >= 0) g_h10PadFn(dir);
+<     if (fabsf(x) < 0.3f && fabsf(y) < 0.3f) g_padDir = -1; else if (dir >= 0) g_padDir = dir;
+<     return true;
+< }
+< // OLA 10: con el menu abierto el dedo es del menu (toque, arrastre de slider, desplazamiento). Solo el primer dedo; los demas se ignoran.
+< // DS: solo la mitad de arriba (la de abajo sigue siendo la capa de controles: su boton MENU cierra). Apaisado: toda la pantalla salvo el
+< // boton MENU, que cierra el menu igual que lo abre.
+< static int g_menuPtr = -1;
+< static bool H10TouchMotion(AInputEvent *ev, int act, int idx)
+< {
+<     if (!H10Open()) { g_menuPtr = -1; return false; }
+<     const float gh = (float)(g_ds ? g_winH / 2 : g_winH), gw = (float)(g_winW > 0 ? g_winW : 1);
+<     if (act == AMOTION_EVENT_ACTION_DOWN || act == AMOTION_EVENT_ACTION_POINTER_DOWN) {
+<         const float x = AMotionEvent_getX(ev, idx), y = AMotionEvent_getY(ev, idx);
+<         if (g_ds && y >= gh) return false;                                   // capa de controles
+<         if (!g_ds) { float cx, cy, r; LandLayoutPx(B_MENU, &cx, &cy, &r); if (hypotf(x - cx, y - cy) < r * 1.35f) { if (&g_h10ToggleFn && g_h10ToggleFn) g_h10ToggleFn(); return true; } }
+<         if (g_menuPtr >= 0) return true;
+<         for (auto &t : g_tp) t.on = false;                                     // nada se queda pulsado debajo del menu
+<         g_menuPtr = AMotionEvent_getPointerId(ev, idx); g_h10TouchFn(0, x / gw, y / gh); return true;
+<     }
+<     if (g_menuPtr < 0) return false;
+<     for (size_t i = 0; i < AMotionEvent_getPointerCount(ev); ++i) {
+<         if (AMotionEvent_getPointerId(ev, i) != g_menuPtr) continue;
+<         const float x = AMotionEvent_getX(ev, i), y = AMotionEvent_getY(ev, i);
+<         if (act == AMOTION_EVENT_ACTION_MOVE) g_h10TouchFn(1, x / gw, y / gh);
+<         else if (act == AMOTION_EVENT_ACTION_CANCEL || ((act == AMOTION_EVENT_ACTION_UP || act == AMOTION_EVENT_ACTION_POINTER_UP) && (int)i == idx)) { g_h10TouchFn(2, x / gw, y / gh); g_menuPtr = -1; }
+<         return true;
+<     }
+<     return true;
+< }
+304d210
+<     if (AInputEvent_getType(ev) == AINPUT_EVENT_TYPE_MOTION && H10PadMotion(ev)) return 1;
+308d213
+<         if (H10TouchMotion(ev, act, idx)) return 1;
+322,333d226
+<         if (H10() && &g_h10PadFn && g_h10PadFn) {   // OLA 10: Atras del sistema y mando (A/B/START/cruceta) en los menus originales
+<             int b = -1;
+<             switch (k) {
+<             case AKEYCODE_BACK: case AKEYCODE_BUTTON_B: case AKEYCODE_ESCAPE: b = H10Open() ? 5 : (k == AKEYCODE_BUTTON_B ? -1 : 6); break;   // Atras fuera del menu = pausa (no cierra la app)
+<             case AKEYCODE_BUTTON_START: case AKEYCODE_MENU: b = 6; break;
+<             case AKEYCODE_BUTTON_A: case AKEYCODE_DPAD_CENTER: case AKEYCODE_ENTER: b = H10Open() ? 4 : -1; break;
+<             case AKEYCODE_DPAD_UP: b = H10Open() ? 0 : -1; break; case AKEYCODE_DPAD_DOWN: b = H10Open() ? 1 : -1; break;
+<             case AKEYCODE_DPAD_LEFT: b = H10Open() ? 2 : -1; break; case AKEYCODE_DPAD_RIGHT: b = H10Open() ? 3 : -1; break;
+<             }
+<             if (b >= 0) { if (ac == AKEY_EVENT_ACTION_DOWN && AKeyEvent_getRepeatCount(ev) == 0) g_h10PadFn(b); return 1; }
+<             if (k == AKEYCODE_BACK) return 1;
+<         }
+369d261
+< static void QuitApp() { LOG("salir (menu)"); ANativeActivity_finish(g_app->activity); usleep(300000); _exit(0); }
+458,460c350
+<     else if (menuEdge && &g_h10ToggleFn && g_h10ToggleFn) g_h10ToggleFn();   // OLA 10: el boton MENU abre/cierra la pausa original
+<     else if (&g_h5pPause && menuEdge) { g_h5pPause = !g_h5pPause; LOG("%s", g_h5pPause ? "PAUSA" : "sigue"); }
+<     if (g_safeAt > 0 && now >= g_safeAt) { g_safeAt = 0; H10ReadSafe(g_app->activity); }
+---
+>     if (&g_h5pPause && menuEdge) { g_h5pPause = !g_h5pPause; LOG("%s", g_h5pPause ? "PAUSA" : "sigue"); }
+515,516d404
+<         if (&g_h10RestartApp) g_h10RestartApp = RestartApp;   // OLA 10: reiniciar nivel / aplicar resolucion (el motor no es reentrante)
+<         if (&g_h10QuitApp) g_h10QuitApp = QuitApp;
+518a407,411
+>     {   // F15 (prueba en el Fold, solo copia de trabajo): <ext>/f15env.txt con lineas NOMBRE=valor -> setenv (H12_CAM, H7E_POWER...)
+>         std::string ef = std::string(ext) + "/f15env.txt"; if (FILE *fe = fopen(ef.c_str(), "r")) { char l[1024];
+>             while (fgets(l, sizeof l, fe)) { size_t n = strlen(l); while (n && (l[n-1] == '\n' || l[n-1] == '\r')) l[--n] = 0; char *eq = strchr(l, '=');
+>                 if (l[0] && l[0] != '#' && eq) { *eq = 0; setenv(l, eq + 1, 1); LOG("f15env: %s=%s", l, eq + 1); } }
+>             fclose(fe); } }
+526,527d418
+<     H10ReadSafe(app->activity);                               // OLA 10: zona segura de los menus (necesita g_winW/H y g_ds)
+<     if (&g_h10Dpi) { const int d = AConfiguration_getDensity(app->config); g_h10Dpi = d > 0 && d < 0xfffe ? (float)d : 0; LOG("densidad %d dpi", d); }

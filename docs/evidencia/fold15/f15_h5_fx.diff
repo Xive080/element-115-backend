@@ -1,0 +1,11 @@
+--- /private/tmp/claude-501/-Users-home/c5ebdcf2-e885-4b88-b5af-6c92bb4043b4/scratchpad/f15/h5_fx.orig.cpp	2026-11-17 13:01:01
++++ h5_fx.cpp	2026-11-17 13:01:01
+@@ -288,7 +288,7 @@
+     // CG_AllocateClientMemory (cg_main_mp.cpp) no corre en el harness: centity_s a cero (sin snapshots). FX_GetBoltTemporalBits y
+     // FX_GetBoneOrientation_IsDObjEntityValid leen eFlags y las banderas del cent de cualquier efecto (dobjHandle 2047 = ninguno)
+     if (!cg_entitiesArray[0]) { cg_entitiesArray[0] = (centity_s *)calloc(MAX_CL_ENTNUM, sizeof(centity_s)); cg_entArrayCount = MAX_CL_ENTNUM; }
+-    if (!cg_fakeEntitiesArray) cg_fakeEntitiesArray = (fake_centity_s *)calloc(512, sizeof(fake_centity_s));
++    if (!cg_fakeEntitiesArray) cg_fakeEntitiesArray = (fake_centity_s *)calloc(MAX_CL_ENTNUM - 1024, sizeof(fake_centity_s));   // F15: CG_GetEntity(0, 2047) con g_entNumBits 10 indexa fake[1023] (512 se salia: SIGSEGV en el Fold)
+     // CG_RegisterDvars: las que leen los caminos de FX que se usan
+     if (!cg_blood) cg_blood = _Dvar_RegisterBool("cg_blood", 1, 1u, "Show Blood");
+     // Un solo proceso: las balas las resuelve el servidor y manda EV_BULLET_HIT tambien para el mundo (como SP, sin balas de

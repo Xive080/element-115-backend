@@ -1,0 +1,10 @@
+# stubs que devuelven 0 (con log de primera llamada) en vez de abortar. nombres desmangleados.
+ProfLoad_Begin(char const*)
+ProfLoad_End()
+Load_BuildVertexDecl(Ptr32<MaterialVertexDeclaration>*)
+Load_CreateMaterialVertexShader(GfxVertexShaderLoadDef*, MaterialVertexShader*)
+Load_CreateMaterialPixelShader(GfxPixelShaderLoadDef*, MaterialPixelShader*)
+RB_Resource_Flush()
+Material_DirtySort()
+SND_AddBank(SndBank*)
+Load_VertexBuffer(IDirect3DVertexBuffer9**, unsigned char*, int)

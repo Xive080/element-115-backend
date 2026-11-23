@@ -1,0 +1,4 @@
+frame,upload_bytes,dyn_bytes_written,ring_stalls,passes,loads,draws,pipelines_created,tex_fallback_bytes,readonly_locks,sync_locks,static_relock_inflight,sync_readbacks,border_nonpreset,lodbias_ignored,cpu_ms_record,gpu_ms,bytes_total,bytes_texture,bytes_buf_static,bytes_dyn_pool,bytes_ring_upload,bytes_ring_ubo,bytes_rt,bytes_depth,bytes_transient,bytes_staging,n_texture,n_buf_static,n_pipeline,n_shader_module,peak_total
+1,1000,0,0,0,0,10,0,0,0,0,0,0,0,0,0.000,0.000,4194304,4194304,0,0,0,0,0,0,0,0,1,0,1,0,4194304
+2,2000,0,0,0,0,20,0,0,0,0,0,0,0,0,0.000,0.000,4194304,4194304,0,0,0,0,0,0,0,0,1,0,1,0,4194304
+3,3000,0,0,0,0,30,0,0,0,0,0,0,0,0,0.000,0.000,4194304,4194304,0,0,0,0,0,0,0,0,1,0,1,0,4194304

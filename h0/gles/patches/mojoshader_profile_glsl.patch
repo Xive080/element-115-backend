@@ -1,0 +1,57 @@
+--- $REPO/native/third_party/mojoshader/profiles/mojoshader_profile_glsl.c	2026-11-16 13:36:49
++++ /tmp/x/glsl_new.c	2026-11-16 15:31:38
+@@ -557,6 +557,9 @@
+         else
+             output_line(ctx, "precision mediump float;");
+         output_line(ctx, "precision mediump int;");
++        // H0/P4: ES 3.00 fragment exige precision por defecto para sampler3D/samplerCube
++        output_line(ctx, "precision mediump sampler3D;");
++        output_line(ctx, "precision mediump samplerCube;");
+         pop_output(ctx);
+     } // else if
+     #endif
+@@ -608,6 +611,10 @@
+ #ifdef MOJOSHADER_FLIP_RENDERTARGET
+         output_line(ctx, "gl_Position.y = gl_Position.y * vpFlip;");
+ #endif
++#ifdef MOJOSHADER_HALF_PIXEL
++        // H0/P4: D3D9 centra los pixeles en enteros; GL en +0.5. vpHalf = (1/w, -flip/h) del viewport (lo fija el backend)
++        output_line(ctx, "gl_Position.xy += vpHalf * gl_Position.w;");
++#endif
+ #ifdef MOJOSHADER_DEPTH_CLIPPING
+         output_line(ctx, "gl_Position.z = gl_Position.z * 2.0 - gl_Position.w;");
+ #endif
+@@ -668,6 +675,15 @@
+     if (shader_is_vertex(ctx))
+         output_line(ctx, "uniform float vpFlip;");
+ #endif
++#ifdef MOJOSHADER_HALF_PIXEL
++    if (shader_is_vertex(ctx))
++        output_line(ctx, "uniform vec2 vpHalf;");
++#endif
++#ifdef MOJOSHADER_ALPHA_TEST
++    // H0/P4: alpha test D3D9 (D3DRS_ALPHATEST*) emulado con discard; alphaTest = (D3DCMP 0=off, ref 0..255)
++    if (shader_is_pixel(ctx) && support_glsles3(ctx))
++        output_line(ctx, "uniform vec2 alphaTest;");
++#endif
+     if (ctx->need_max_float)
+         output_line(ctx, "const float FLT_MAX = 1e38;");
+     pop_output(ctx);
+@@ -1587,6 +1603,17 @@
+     // thankfully, the MSDN specs say a RET _has_ to end a function...no
+     //  early returns. So if you hit one, you know you can safely close
+     //  a high-level function.
++#ifdef MOJOSHADER_ALPHA_TEST
++    if (shader_is_pixel(ctx) && support_glsles3(ctx) && (ctx->output == ctx->mainline)
++        && (reglist_find(&ctx->used_registers, REG_TYPE_COLOROUT, 0) != NULL))
++    {
++        output_line(ctx, "if (alphaTest.x > 0.5) {");
++        output_line(ctx, "  int _af = int(alphaTest.x + 0.5); int _a = int(_gl_FragData_0.a * 255.0 + 0.5); int _r = int(alphaTest.y + 0.5);");
++        output_line(ctx, "  bool _p = (_af == 1) ? false : (_af == 2) ? (_a < _r) : (_af == 3) ? (_a == _r) : (_af == 4) ? (_a <= _r) : (_af == 5) ? (_a > _r) : (_af == 6) ? (_a != _r) : (_af == 7) ? (_a >= _r) : true;");
++        output_line(ctx, "  if (!_p) discard;");
++        output_line(ctx, "}");
++    } // if
++#endif
+     ctx->indent--;
+     output_line(ctx, "}");
+     output_blank_line(ctx);

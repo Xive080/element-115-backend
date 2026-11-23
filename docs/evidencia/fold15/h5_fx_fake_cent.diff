@@ -1,0 +1,4 @@
+291c291
+<     if (!cg_fakeEntitiesArray) cg_fakeEntitiesArray = (fake_centity_s *)calloc(512, sizeof(fake_centity_s));
+---
+>     if (!cg_fakeEntitiesArray) cg_fakeEntitiesArray = (fake_centity_s *)calloc(MAX_CL_ENTNUM - 1024, sizeof(fake_centity_s));   // F15: CG_GetEntity(0, 2047) con g_entNumBits 10 indexa fake[1023] (512 se salia: SIGSEGV en el Fold)

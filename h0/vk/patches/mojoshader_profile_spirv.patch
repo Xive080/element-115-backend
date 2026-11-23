@@ -1,0 +1,390 @@
+--- profiles/mojoshader_profile_spirv.c
++++ profiles/mojoshader_profile_spirv.c
+@@ -302,6 +302,9 @@
+                                     : MOJOSHADER_SPIRV_PS_SAMPLER_SET;
+     } // if
+ 
++    if (ctx->spirv.mode == SPIRV_MODE_VK)   // V9: bindings del layout unico
++        binding += shader_is_vertex(ctx) ? V9_BIND_VS_SAMPLER0 : V9_BIND_PS_SAMPLER0;
++
+     push_output(ctx, &ctx->helpers);
+     spv_emit(ctx, 4, SpvOpDecorate, id, SpvDecorationDescriptorSet, set);
+     spv_emit(ctx, 4, SpvOpDecorate, id, SpvDecorationBinding, binding);
+@@ -1061,7 +1064,7 @@
+ 
+             if (!is_constant)
+             {
+-                uint32 id_arraybase = reg->spirv.iddecl;
++                uint32 id_arraybase = spv_getscalari(ctx, arrayidx);   // V9: base = primer registro del array
+                 uint32 id_a = id_offset;
+                 uint32 id_b = id_arraybase;
+                 id_offset = spv_bumpid(ctx);
+@@ -1563,9 +1566,179 @@
+ 
+     spv_output_name(ctx, ctx->spirv.id_func_lit, "LIT");
+ } // spv_emit_func_lit
++
++// V9 (T05): bloque de push constants {vec4 halfPx; uint alphaFunc; float alphaRef} (= V9PushConsts de vk_internal.h).
++static void spv_v9_declare_pc(Context *ctx)
++{
++    if (ctx->spirv.v9_id_pc)
++        return;
++    uint32 tid_vec4 = spv_get_type(ctx, STI_VEC4);
++    uint32 tid_uint = spv_get_type(ctx, STI_UINT);
++    uint32 tid_float = spv_get_type(ctx, STI_FLOAT);
++    uint32 tid_struct = spv_bumpid(ctx);
++    uint32 tid_pstruct = spv_bumpid(ctx);
++    uint32 id_pc = spv_bumpid(ctx);
++    ctx->spirv.v9_tid_pc_vec4 = spv_bumpid(ctx);
++    ctx->spirv.v9_tid_pc_uint = spv_bumpid(ctx);
++    ctx->spirv.v9_tid_pc_float = spv_bumpid(ctx);
++    push_output(ctx, &ctx->mainline_intro);
++    spv_emit(ctx, 5, SpvOpTypeStruct, tid_struct, tid_vec4, tid_uint, tid_float);
++    spv_emit(ctx, 4, SpvOpTypePointer, tid_pstruct, SpvStorageClassPushConstant, tid_struct);
++    spv_emit(ctx, 4, SpvOpTypePointer, ctx->spirv.v9_tid_pc_vec4, SpvStorageClassPushConstant, tid_vec4);
++    spv_emit(ctx, 4, SpvOpTypePointer, ctx->spirv.v9_tid_pc_uint, SpvStorageClassPushConstant, tid_uint);
++    spv_emit(ctx, 4, SpvOpTypePointer, ctx->spirv.v9_tid_pc_float, SpvStorageClassPushConstant, tid_float);
++    spv_emit(ctx, 4, SpvOpVariable, tid_pstruct, id_pc, SpvStorageClassPushConstant);
++    pop_output(ctx);
++    push_output(ctx, &ctx->helpers);
++    spv_emit(ctx, 3, SpvOpDecorate, tid_struct, SpvDecorationBlock);
++    spv_emit(ctx, 5, SpvOpMemberDecorate, tid_struct, 0, SpvDecorationOffset, 0);
++    spv_emit(ctx, 5, SpvOpMemberDecorate, tid_struct, 1, SpvDecorationOffset, 16);
++    spv_emit(ctx, 5, SpvOpMemberDecorate, tid_struct, 2, SpvDecorationOffset, 20);
++    pop_output(ctx);
++    spv_output_name(ctx, id_pc, "v9_pc");
++    ctx->spirv.v9_id_pc = id_pc;
++} // spv_v9_declare_pc
+ 
++static uint32 spv_v9_load_pc(Context *ctx, int member, uint32 tid_val, uint32 tid_ptr)
++{
++    uint32 id_idx = spv_getscalari(ctx, member);
++    uint32 id_ptr = spv_bumpid(ctx);
++    uint32 id_val = spv_bumpid(ctx);
++    push_output(ctx, &ctx->mainline);
++    spv_emit(ctx, 4 + 1, SpvOpAccessChain, tid_ptr, id_ptr, ctx->spirv.v9_id_pc, id_idx);
++    spv_emit(ctx, 4, SpvOpLoad, tid_val, id_val, id_ptr);
++    pop_output(ctx);
++    return id_val;
++} // spv_v9_load_pc
++
++// Epilogo de main, justo antes de OpReturn (solo el main, no las subrutinas):
++//  VS: pos.xy += halfPx.xy * pos.w          (medio pixel D3D9; viewportSubPixelBits=0 impide hacerlo en el viewport)
++//  PS: alpha test D3DRS_ALPHAFUNC contra alphaRef (func 8 = ALWAYS => pasa), con OpKill; compara en 0..255 como el parche GLSL.
++static void spv_v9_emit_epilogue_function(Context *ctx)
++{
++    RegisterList *reg;
++    uint32 id_func = ctx->spirv.v9_id_epilogue;
++    if (ctx->spirv.mode != SPIRV_MODE_VK || id_func == 0)
++        return;
++
++    // Se emite en finalize (cuando ya se conocen todos los registros usados) y main la llama justo antes de volver.
++    {
++        uint32 tid_void = spv_get_type(ctx, STI_VOID);
++        uint32 tid_func = spv_get_type(ctx, STI_FUNC_VOID);
++        push_output(ctx, &ctx->mainline);
++        spv_emit(ctx, 5, SpvOpFunction, tid_void, id_func, SpvFunctionControlMaskNone, tid_func);
++        spv_emit(ctx, 2, SpvOpLabel, spv_bumpid(ctx));
++        pop_output(ctx);
++        spv_output_name(ctx, id_func, "v9_epilogue");
++    }
++
++    if (shader_is_vertex(ctx))
++    {
++        for (reg = ctx->used_registers.next; reg != NULL; reg = reg->next)
++            if (reg->usage == MOJOSHADER_USAGE_POSITION && (reg->regtype == REG_TYPE_RASTOUT || reg->regtype == REG_TYPE_OUTPUT))
++                break;
++        if (reg == NULL || reg->spirv.iddecl == 0)
++            goto done;
++        spv_v9_declare_pc(ctx);
++        uint32 tid_vec4 = spv_get_type(ctx, STI_VEC4);
++        uint32 tid_float = spv_get_type(ctx, STI_FLOAT);
++        uint32 id_half = spv_v9_load_pc(ctx, 0, tid_vec4, ctx->spirv.v9_tid_pc_vec4);
++        uint32 id_pos = spv_bumpid(ctx), id_x = spv_bumpid(ctx), id_y = spv_bumpid(ctx), id_w = spv_bumpid(ctx);
++        uint32 id_hx = spv_bumpid(ctx), id_hy = spv_bumpid(ctx), id_mx = spv_bumpid(ctx), id_my = spv_bumpid(ctx);
++        uint32 id_nx = spv_bumpid(ctx), id_ny = spv_bumpid(ctx), id_p1 = spv_bumpid(ctx), id_p2 = spv_bumpid(ctx);
++        push_output(ctx, &ctx->mainline);
++        spv_emit(ctx, 4, SpvOpLoad, tid_vec4, id_pos, reg->spirv.iddecl);
++        spv_emit(ctx, 5, SpvOpCompositeExtract, tid_float, id_x, id_pos, 0);
++        spv_emit(ctx, 5, SpvOpCompositeExtract, tid_float, id_y, id_pos, 1);
++        spv_emit(ctx, 5, SpvOpCompositeExtract, tid_float, id_w, id_pos, 3);
++        spv_emit(ctx, 5, SpvOpCompositeExtract, tid_float, id_hx, id_half, 0);
++        spv_emit(ctx, 5, SpvOpCompositeExtract, tid_float, id_hy, id_half, 1);
++        spv_emit(ctx, 5, SpvOpFMul, tid_float, id_mx, id_hx, id_w);
++        spv_emit(ctx, 5, SpvOpFMul, tid_float, id_my, id_hy, id_w);
++        spv_emit(ctx, 5, SpvOpFAdd, tid_float, id_nx, id_x, id_mx);
++        spv_emit(ctx, 5, SpvOpFAdd, tid_float, id_ny, id_y, id_my);
++        spv_emit(ctx, 6, SpvOpCompositeInsert, tid_vec4, id_p1, id_nx, id_pos, 0);
++        spv_emit(ctx, 6, SpvOpCompositeInsert, tid_vec4, id_p2, id_ny, id_p1, 1);
++        spv_emit(ctx, 3, SpvOpStore, reg->spirv.iddecl, id_p2);
++        pop_output(ctx);
++    } // if
++    else if (shader_is_pixel(ctx))
++    {
++        for (reg = ctx->used_registers.next; reg != NULL; reg = reg->next)
++            if (reg->regtype == REG_TYPE_COLOROUT && reg->regnum == 0)
++                break;
++        if (reg == NULL && !shader_version_atleast(ctx, 2, 0))
++            reg = reglist_find(&ctx->used_registers, REG_TYPE_TEMP, 0);   // ps_1_x: r0 es la salida
++        if (reg == NULL || reg->spirv.iddecl == 0 || reg->spirv.is_ssa)
++            goto done;
++        spv_v9_declare_pc(ctx);
++        uint32 tid_vec4 = spv_get_type(ctx, STI_VEC4);
++        uint32 tid_float = spv_get_type(ctx, STI_FLOAT);
++        uint32 tid_int = spv_get_type(ctx, STI_INT);
++        uint32 tid_uint = spv_get_type(ctx, STI_UINT);
++        uint32 tid_bool = spv_get_type(ctx, STI_BOOL);
++        uint32 id_func = spv_v9_load_pc(ctx, 1, tid_uint, ctx->spirv.v9_tid_pc_uint);
++        uint32 id_ref = spv_v9_load_pc(ctx, 2, tid_float, ctx->spirv.v9_tid_pc_float);
++        uint32 id_255 = spv_getscalarf(ctx, 255.0f), id_half = spv_getscalarf(ctx, 0.5f);
++        uint32 id_col = spv_bumpid(ctx), id_a = spv_bumpid(ctx), id_a1 = spv_bumpid(ctx), id_a2 = spv_bumpid(ctx), id_ai = spv_bumpid(ctx);
++        uint32 id_r1 = spv_bumpid(ctx), id_r2 = spv_bumpid(ctx), id_ri = spv_bumpid(ctx);
++        uint32 id_cmp[8], id_eq[8], id_pass[9], i;
++        SpvOp cmpop[8] = { 0, 0, SpvOpSLessThan, SpvOpIEqual, SpvOpSLessThanEqual, SpvOpSGreaterThan, SpvOpINotEqual, SpvOpSGreaterThanEqual };
++        for (i = 1; i < 8; i++) { id_cmp[i] = spv_bumpid(ctx); id_eq[i] = spv_bumpid(ctx); }
++        for (i = 0; i < 9; i++) id_pass[i] = spv_bumpid(ctx);
++        uint32 id_k[8];
++        push_output(ctx, &ctx->mainline_intro);
++        for (i = 1; i < 8; i++) { id_k[i] = spv_bumpid(ctx); spv_emit(ctx, 4, SpvOpConstant, tid_uint, id_k[i], i); }
++        pop_output(ctx);
++        uint32 id_true = spv_gettrue(ctx), id_false = spv_getfalse(ctx);
++        uint32 id_lbl_kill = spv_bumpid(ctx), id_lbl_merge = spv_bumpid(ctx);
++        push_output(ctx, &ctx->mainline);
++        spv_emit(ctx, 4, SpvOpLoad, tid_vec4, id_col, reg->spirv.iddecl);
++        spv_emit(ctx, 5, SpvOpCompositeExtract, tid_float, id_a, id_col, 3);
++        spv_emit(ctx, 5, SpvOpFMul, tid_float, id_a1, id_a, id_255);
++        spv_emit(ctx, 5, SpvOpFAdd, tid_float, id_a2, id_a1, id_half);
++        spv_emit(ctx, 4, SpvOpConvertFToS, tid_int, id_ai, id_a2);
++        spv_emit(ctx, 5, SpvOpFMul, tid_float, id_r1, id_ref, id_255);
++        spv_emit(ctx, 5, SpvOpFAdd, tid_float, id_r2, id_r1, id_half);
++        spv_emit(ctx, 4, SpvOpConvertFToS, tid_int, id_ri, id_r2);
++        id_pass[0] = id_true;
++        for (i = 1; i < 8; i++)
++        {
++            spv_emit(ctx, 5, SpvOpIEqual, tid_bool, id_eq[i], id_func, id_k[i]);
++            if (i == 1)   // D3DCMP_NEVER
++                id_cmp[i] = id_false;
++            else
++                spv_emit(ctx, 5, cmpop[i], tid_bool, id_cmp[i], id_ai, id_ri);
++            spv_emit(ctx, 6, SpvOpSelect, tid_bool, id_pass[i], id_eq[i], id_cmp[i], id_pass[i - 1]);
++        } // for
++        spv_emit(ctx, 3, SpvOpSelectionMerge, id_lbl_merge, SpvSelectionControlMaskNone);
++        spv_emit(ctx, 4, SpvOpBranchConditional, id_pass[7], id_lbl_merge, id_lbl_kill);
++        spv_emit(ctx, 2, SpvOpLabel, id_lbl_kill);
++        spv_emit(ctx, 1, SpvOpKill);
++        spv_emit(ctx, 2, SpvOpLabel, id_lbl_merge);
++        pop_output(ctx);
++    } // else if
++
++done:
++    push_output(ctx, &ctx->mainline);
++    spv_emit(ctx, 1, SpvOpReturn);
++    spv_emit(ctx, 1, SpvOpFunctionEnd);
++    pop_output(ctx);
++} // spv_v9_emit_epilogue_function
++
+ static void spv_emit_func_end(Context *ctx)
+ {
++    if (!ctx->spirv.v9_main_done && ctx->spirv.mode == SPIRV_MODE_VK)   // V9: el primer final de funcion es el de main
++    {
++        uint32 tid_void = spv_get_type(ctx, STI_VOID);
++        uint32 id_res = spv_bumpid(ctx);
++        ctx->spirv.v9_main_done = 1;
++        ctx->spirv.v9_id_epilogue = spv_bumpid(ctx);
++        push_output(ctx, &ctx->mainline);
++        spv_emit(ctx, 4, SpvOpFunctionCall, tid_void, id_res, ctx->spirv.v9_id_epilogue);
++        pop_output(ctx);
++    } // if
++
+     push_output(ctx, &ctx->mainline);
+ 
+ #if SUPPORT_PROFILE_GLSPIRV
+@@ -2048,7 +2221,7 @@
+ 
+ void emit_SPIRV_array(Context *ctx, VariableList *var)
+ {
+-    var->emit_position = ctx->uniform_float4_count;
++    var->emit_position = var->index;   // V9: UBO indexado por registro D3D, no compactado
+ } // emit_SPIRV_array
+ 
+ void emit_SPIRV_const_array(Context *ctx,
+@@ -2121,16 +2294,10 @@
+         int offset = 0;
+         switch (regtype)
+         {
+-            case REG_TYPE_CONST:
+-                offset = ctx->uniform_float4_count;
+-                break;
+-
++            case REG_TYPE_CONST:      // V9: indice = registro D3D (UBO de tamano fijo)
+             case REG_TYPE_CONSTINT:
+-                offset = ctx->uniform_int4_count;
+-                break;
+-
+             case REG_TYPE_CONSTBOOL:
+-                offset = ctx->uniform_bool_count;
++                offset = regnum;
+                 break;
+ 
+             default:
+@@ -2157,7 +2324,7 @@
+             // constants.
+             assert(var->emit_position != -1);
+             push_output(ctx, &ctx->mainline_intro);
+-            spv_emit(ctx, 4, SpvOpConstant, spv_get_type(ctx, STI_INT), r->spirv.iddecl, var->emit_position);
++            spv_emit(ctx, 4, SpvOpConstant, spv_get_type(ctx, STI_INT), r->spirv.iddecl, regnum);   // V9: su propio registro (acceso directo)
+             pop_output(ctx);
+ 
+             char varname[64];
+@@ -2452,6 +2619,7 @@
+     yet. Instead, we do adjust in a subroutine generated here and called at the
+     end of main(). */
+     spv_emit_vs_main_end(ctx);
++    spv_v9_emit_epilogue_function(ctx);   // V9: medio pixel / alpha test
+     spv_emit_func_lit(ctx);
+ 
+     uint8 emit_vec4 = ctx->uniform_float4_count > 0 && ctx->spirv.uniform_arrays.idvec4;
+@@ -2493,12 +2661,32 @@
+         uint32 struct_size = 0;
+ 
+         uint32 tid_arr_idx = spv_get_type(ctx, STI_INT);
++
++        // V9: el UBO se indexa por registro D3D; tamano de cada miembro = (registro maximo usado + 1).
++        int v9_max[3] = {0, 0, 0};
++        {
++            const RegisterList *ur;
++            const VariableList *uv;
++            for (ur = ctx->uniforms.next; ur != NULL; ur = ur->next)
++            {
++                const int k = (ur->regtype == REG_TYPE_CONST) ? 0 : (ur->regtype == REG_TYPE_CONSTINT) ? 1 : 2;
++                if (ur->regnum + 1 > v9_max[k]) v9_max[k] = ur->regnum + 1;
++            } // for
++            for (uv = ctx->variables; uv != NULL; uv = uv->next)
++                if (uv->used && !uv->constant && uv->index + uv->count > v9_max[0])
++                    v9_max[0] = uv->index + uv->count;
++        }
++        const int v9_lim[3] = { shader_is_vertex(ctx) ? 256 : 224, 16, 16 };
++        const uint32 v9_off[3] = { 0, shader_is_vertex(ctx) ? V9_VS_OFF_I : V9_PS_OFF_I,
++                                      shader_is_vertex(ctx) ? V9_VS_OFF_B : V9_PS_OFF_B };
++        if (v9_max[0] > v9_lim[0] || v9_max[1] > v9_lim[1] || v9_max[2] > v9_lim[2])
++            failf(ctx, "V9: registro de constantes fuera del UBO fijo (F=%d I=%d B=%d)", v9_max[0], v9_max[1], v9_max[2]);
+ 
+         push_output(ctx, &ctx->mainline_intro);
+ 
+         if (emit_vec4)
+         {
+-            int size = ctx->uniform_float4_count;
++            int size = v9_max[0];
+             uint32 id_size = spv_getscalari(ctx, size);
+             uint32 tid_type_base = spv_get_type(ctx, STI_VEC4);
+             uint32 tid_array = spv_bumpid(ctx);
+@@ -2506,13 +2694,13 @@
+             uint32 i = member_count++;
+             spv_emit(ctx, 4, SpvOpConstant, tid_arr_idx, ctx->spirv.uniform_arrays.idvec4, i);
+             member_tid[i] = tid_array;
+-            member_offset[i] = struct_size;
++            member_offset[i] = v9_off[0];
+             struct_size += size * 16;
+         } // if
+ 
+         if (emit_ivec4)
+         {
+-            int size = ctx->uniform_int4_count;
++            int size = v9_max[1];
+             uint32 id_size = spv_getscalari(ctx, size);
+             uint32 tid_type_base = spv_get_type(ctx, STI_IVEC4);
+             uint32 tid_array = spv_bumpid(ctx);
+@@ -2520,13 +2708,13 @@
+             uint32 i = member_count++;
+             spv_emit(ctx, 4, SpvOpConstant, tid_arr_idx, ctx->spirv.uniform_arrays.idivec4, i);
+             member_tid[i] = tid_array;
+-            member_offset[i] = struct_size;
++            member_offset[i] = v9_off[1];
+             struct_size += size * 16;
+         } // if
+ 
+         if (emit_bool)
+         {
+-            int size = ctx->uniform_bool_count;
++            int size = v9_max[2];
+             uint32 id_size = spv_getscalari(ctx, size);
+             uint32 tid_type_base = spv_get_type(ctx, STI_INT);
+             uint32 tid_array = spv_bumpid(ctx);
+@@ -2534,7 +2722,7 @@
+             uint32 i = member_count++;
+             spv_emit(ctx, 4, SpvOpConstant, tid_arr_idx, ctx->spirv.uniform_arrays.idbool, i);
+             member_tid[i] = tid_array;
+-            member_offset[i] = struct_size;
++            member_offset[i] = v9_off[2];
+             struct_size += size * 16;
+         } // if
+ 
+@@ -2558,7 +2746,7 @@
+         push_output(ctx, &ctx->helpers);
+         spv_emit(ctx, 3+0, SpvOpDecorate, tid_struct, SpvDecorationBlock);
+         spv_emit(ctx, 3+1, SpvOpDecorate, id_pstruct, SpvDecorationDescriptorSet, set);
+-        spv_emit(ctx, 3+1, SpvOpDecorate, id_pstruct, SpvDecorationBinding, 0);
++        spv_emit(ctx, 3+1, SpvOpDecorate, id_pstruct, SpvDecorationBinding, shader_is_vertex(ctx) ? V9_BIND_VS_UBO : V9_BIND_PS_UBO);
+ 
+         for (uint32 i = 0; i < member_count; i++)
+         {
+@@ -4068,6 +4256,21 @@
+     SpirvResult sampler = spv_load_srcarg_full(ctx, 1);
+     SpirvResult grad_x = spv_load_srcarg_full(ctx, 2);
+     SpirvResult grad_y = spv_load_srcarg_full(ctx, 3);
++
++    // V9: los gradientes deben tener tantas componentes como el sampler (2D=2, cubo/volumen=3); spirv-val lo exige y el compilador Metal tambien.
++    {
++        const RegisterList *sreg = reglist_find(&ctx->samplers, REG_TYPE_SAMPLER, samp_arg->regnum);
++        const uint32 gdim = (sreg && (sreg->index == TEXTURE_TYPE_CUBE || sreg->index == TEXTURE_TYPE_VOLUME)) ? 3 : 2;
++        const uint32 tid_g = spv_get_type(ctx, gdim == 3 ? STI_VEC3 : STI_VEC2);
++        uint32 id_gx = spv_bumpid(ctx), id_gy = spv_bumpid(ctx);
++        push_output(ctx, &ctx->mainline);
++        spv_emit_part(ctx, 5 + gdim, 5, SpvOpVectorShuffle, tid_g, id_gx, grad_x.id, grad_x.id);
++        spv_emit_word(ctx, 0); spv_emit_word(ctx, 1); if (gdim == 3) spv_emit_word(ctx, 2);
++        spv_emit_part(ctx, 5 + gdim, 5, SpvOpVectorShuffle, tid_g, id_gy, grad_y.id, grad_y.id);
++        spv_emit_word(ctx, 0); spv_emit_word(ctx, 1); if (gdim == 3) spv_emit_word(ctx, 2);
++        pop_output(ctx);
++        grad_x.id = id_gx; grad_y.id = id_gy;
++    }
+ 
+     // Generate the instruction.
+     // SpvOpImageSampleExplicitLod should ignore the components of the
+--- profiles/mojoshader_profile_spirv.h
++++ profiles/mojoshader_profile_spirv.h
+@@ -12,10 +12,21 @@
+ 
+ #if SUPPORT_PROFILE_SPIRV
+ 
++// V9 (T05): layout unico de descriptores (DISENO 2.6): todo en el set 0.
++//   b0 = UBO VS, b1 = UBO PS, b2..b17 = samplers PS s0..s15, b18..b21 = samplers VS s0..s3
+ #define MOJOSHADER_SPIRV_VS_SAMPLER_SET 0
+-#define MOJOSHADER_SPIRV_VS_UNIFORM_SET 1
+-#define MOJOSHADER_SPIRV_PS_SAMPLER_SET 2
+-#define MOJOSHADER_SPIRV_PS_UNIFORM_SET 3
++#define MOJOSHADER_SPIRV_VS_UNIFORM_SET 0
++#define MOJOSHADER_SPIRV_PS_SAMPLER_SET 0
++#define MOJOSHADER_SPIRV_PS_UNIFORM_SET 0
++#define V9_BIND_VS_UBO 0
++#define V9_BIND_PS_UBO 1
++#define V9_BIND_PS_SAMPLER0 2
++#define V9_BIND_VS_SAMPLER0 18
++// Offsets fijos (bytes) de los miembros F/I/B del UBO: F[256|224], I[16], B[16], cada elemento 16 B.
++#define V9_VS_OFF_I (256 * 16)
++#define V9_VS_OFF_B (256 * 16 + 16 * 16)
++#define V9_PS_OFF_I (224 * 16)
++#define V9_PS_OFF_B (224 * 16 + 16 * 16)
+ 
+ // For baked-in constants in SPIR-V we want to store scalar values that we can
+ // use in composites, since OpConstantComposite uses result ids constituates
+@@ -166,6 +177,10 @@
+     uint32 id_vs_main_end;
+ #endif // SUPPORT_PROFILE_GLSPIRV
+     SpirvMode mode;
++    uint32 v9_id_epilogue; // V9: id de la funcion epilogo (la llama main al final)
++    uint32 v9_main_done;   // V9: el epilogo de main (medio pixel / alpha test) ya se emitio
++    uint32 v9_id_pc;       // V9: variable del bloque de push constants (0 = aun no declarado)
++    uint32 v9_tid_pc_vec4, v9_tid_pc_uint, v9_tid_pc_float;   // punteros PushConstant
+     uint32 hasdepth;
+     // ext. glsl instructions have been imported
+     uint32 idext;

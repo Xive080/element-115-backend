@@ -1,0 +1,8 @@
+752c752
+< bool __cdecl CG_IsShowingZombieMap() { return false; }                  // mapa de zombies del menu de pausa: no existe en el harness
+---
+> __attribute__((weak)) bool __cdecl CG_IsShowingZombieMap() { return false; }                  // mapa de zombies del menu de pausa: no existe en el harness
+755c755
+< bool __cdecl CL_LocalClient_IsCUIFlagSet(int localClientNum, int flag) { return localClientNum == 0 && flag == 32 && s_init; }
+---
+> __attribute__((weak)) bool __cdecl CL_LocalClient_IsCUIFlagSet(int localClientNum, int flag) { return localClientNum == 0 && flag == 32 && s_init; }

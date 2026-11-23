@@ -1,0 +1,33 @@
+--- /private/tmp/claude-501/-Users-home/c5ebdcf2-e885-4b88-b5af-6c92bb4043b4/scratchpad/f15/h12_barrier.orig.cpp	2026-11-17 13:16:17
++++ h12_barrier.cpp	2026-11-17 13:16:17
+@@ -28,6 +28,8 @@
+ #include <gfx_d3d/r_gfx.h>
+ #include <gfx_d3d/r_init.h>
+ #include <stdio.h>
++#include <array>
++#include <vector>
+ #include <stdlib.h>
+ #include <string.h>
+ #include <math.h>
+@@ -398,9 +400,21 @@
+     }
+     // camara
+     float org[3], ang[3];
++    {   // F15 (copia de prueba del Fold): F15_SWEEP="x,y,z|x,y,z|..." barre yaw 0..315 de 45 en 45 y pitch F15_PITCHES (def. 0,30,70) en cada punto;
++        // F15_DWELL ms por vista (def. 2000). Linea [F15V] al cambiar de vista para sincronizar las capturas.
++        static std::vector<std::array<float, 5>> sv; static bool svInit; static int t0 = -1, lastK = -1;
++        if (!svInit) { svInit = true; const char *s = getenv("F15_SWEEP"); std::vector<float> pit; const char *pp = getenv("F15_PITCHES"); if (!pp) pp = "0,30,70";
++            for (const char *q = pp; q && *q; ) { pit.push_back((float)atof(q)); q = strchr(q, ','); if (q) ++q; }
++            for (const char *q = s; q && *q; ) { float x, y, z; if (sscanf(q, "%f,%f,%f", &x, &y, &z) == 3) for (int yw = 0; yw < 360; yw += 45) for (float pt : pit) sv.push_back({ x, y, z, (float)yw, pt }); q = strchr(q, '|'); if (q) ++q; } }
++        if (!sv.empty()) { if (t0 < 0) t0 = level.time + 3000; const int dw = EnvI("F15_DWELL", 2000);
++            int k = level.time < t0 ? 0 : (level.time - t0) / dw; if (k >= (int)sv.size()) k = (int)sv.size() - 1;
++            const auto &v = sv[k]; memcpy(org, v.data(), 12); ang[0] = v[4]; ang[1] = v[3]; ang[2] = 0; H4_SetCam(org, ang);
++            if (k != lastK) { lastK = k; fprintf(stderr, "[F15V] vista %d/%zu t=%d cam (%.0f,%.0f,%.0f) yaw %.0f pitch %.0f\n", k, sv.size(), level.time, v[0], v[1], v[2], v[3], v[4]); }
++            goto f15_after_cam; } }
+     if (g_camFixOn) { memcpy(org, g_camFix, 12); ang[0] = g_camFix[4]; ang[1] = g_camFix[3]; ang[2] = 0; H4_SetCam(org, ang); }
+     else if (g_camWin >= 0 && g_camWin < (int)g_w.size()) { CamForWin(g_camWin, org, ang); H4_SetCam(org, ang); }
+     else if (g_camWin == -1 && g_lastEventWin >= 0) { CamForWin(g_lastEventWin, org, ang); H4_SetCam(org, ang); }
++f15_after_cam:;
+     // capturas (H4_Shot lee el ultimo frame presentado: el de la vuelta anterior)
+     for (size_t k = 0; k < g_pend.size();) { if (level.time >= g_pend[k].first) { if (H4_Shot) H4_Shot(g_pend[k].second.c_str()); fprintf(stderr, "[H12] captura %s\n", g_pend[k].second.c_str()); g_pend.erase(g_pend.begin() + k); } else ++k; }
+     static int lastEvery = 0;

@@ -1,0 +1,61 @@
+--- a/harness2/trace.cpp
++++ b/harness2/trace.cpp
+@@ -93,6 +93,8 @@
+     L("Device TRACE creado: backbuffer %ux%u", bbw, bbh);
+     return D;
+ }
++#include "../vk/vk_texcache_fmt.h"
++int h0_TexId(IDirect3DTexture9 *t) { return t ? static_cast<TTex *>(t)->id : -1; }
+ #define DV static_cast<TDev *>(this)
+ HRESULT IDirect3DDevice9::TestCooperativeLevel() { return 0; }
+ UINT IDirect3DDevice9::GetAvailableTextureMem() { return 512u << 20; }
+@@ -179,6 +181,9 @@
+ // ---- locks
+ HRESULT IDirect3DTexture9::LockRect(UINT lv, D3DLOCKED_RECT *lr, const RECT *, DWORD) { TTex *t = static_cast<TTex *>(this); if (lv >= t->levels) return D3DERR_INVALIDCALL; UINT p; LevelBytes(t->fmt, t->w >> lv, t->h >> lv, &p); lr->Pitch = p; lr->pBits = t->mem[lv].data(); return 0; }
+ HRESULT IDirect3DTexture9::UnlockRect(UINT lv) {
++    { static const char *rd = getenv("V9_TEXREC"); TTex *t0 = static_cast<TTex *>(this);
++      if (rd && (t0->fmt == 0x31545844 || t0->fmt == 0x33545844 || t0->fmt == 0x35545844) && lv < t0->levels)
++          v9tc::RecordLevel(rd, t0->mem[lv].data(), t0->mem[lv].size(), (uint32_t)t0->fmt, std::max(1u, t0->w >> lv), std::max(1u, t0->h >> lv), (uint32_t)t0->id, lv); }
+ #ifdef D3D9_GLES
+     if (GLON) g9::TexDirty((g9::Tex *)static_cast<TTex *>(this)->g, 0, lv);
+ #endif
+@@ -216,6 +221,9 @@
+     return 0; }
+ HRESULT IDirect3DCubeTexture9::LockRect(D3DCUBEMAP_FACES f, UINT lv, D3DLOCKED_RECT *lr, const RECT *, DWORD) { TCube *t = static_cast<TCube *>(this); UINT p; LevelBytes(t->fmt, t->e >> lv, t->e >> lv, &p); lr->Pitch = p; lr->pBits = t->mem[f * t->levels + lv].data(); return 0; }
+ HRESULT IDirect3DCubeTexture9::UnlockRect(D3DCUBEMAP_FACES f, UINT lv) {
++    { static const char *rd = getenv("V9_TEXREC"); TCube *c0 = static_cast<TCube *>(this);
++      if (rd && (c0->fmt == 0x31545844 || c0->fmt == 0x33545844 || c0->fmt == 0x35545844) && lv < c0->levels && f * c0->levels + lv < c0->mem.size())
++          v9tc::RecordLevel(rd, c0->mem[f * c0->levels + lv].data(), c0->mem[f * c0->levels + lv].size(), (uint32_t)c0->fmt, std::max(1u, c0->e >> lv), std::max(1u, c0->e >> lv), (uint32_t)c0->id, f * c0->levels + lv); }
+ #ifdef D3D9_GLES
+     if (GLON) g9::TexDirty((g9::Tex *)static_cast<TCube *>(this)->g, (int)f, lv);
+ #endif
+--- a/harness2/main2.cpp
++++ b/harness2/main2.cpp
+@@ -3,6 +3,7 @@
+ #include <database/db_file_load.h>
+ #include <database/db_assetnames.h>
+ #include <universal/ptr32.h>
++#include <universal/com_memory.h>
+ #include <universal/dvar.h>
+ #include <gfx_d3d/r_init.h>
+ #include <gfx_d3d/r_rendercmds.h>
+@@ -92,6 +93,10 @@
+ bool BO1App_PreFrame(void *dc); bool BO1App_PreFrame3D(H4Input *in, float *dt); void BO1App_PostFrame(); const char *BO1App_Menu();
+ int bo1_engine_main(void *nativeWindow, int AW, int AH)
+ #else
++static void SemDump() {
++    { const char *rd = getenv("V9_TEXREC"); if (rd) { extern int h0_TexId(IDirect3DTexture9 *); static FILE *sf; sf = fopen((std::string(rd) + "/semantics.tsv").c_str(), "w");
++        DB_EnumXAssets(ASSET_TYPE_IMAGE, [](XAssetHeader xh, void *) { GfxImage *im = xh.image; if (im->mapType != 3 || !im->texture.map) return; IDirect3DTexture9 *t = im->texture.map; fprintf(sf, "%d\t%d\t%s\n", h0_TexId(t), (int)im->semantic, (const char *)im->name); }, nullptr, 0); fclose(sf); } }
++}
+ int main(int argc, char **argv)
+ #endif
+ {
+@@ -167,7 +172,7 @@
+         while (BO1App_PreFrame3D(&in, &dt)) { H4_Update(in, dt); H4_Frame(); BO1App_PostFrame(); }
+         return 0;
+ #else
+-        extern int H4_Run(int, int); return H4_Run(W, H);
++        extern int H4_Run(int, int); int rc = H4_Run(W, H); SemDump(); return rc;
+ #endif
+     }
+     // 6. un marco 2D

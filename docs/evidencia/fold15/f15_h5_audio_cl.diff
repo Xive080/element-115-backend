@@ -1,0 +1,15 @@
+--- /private/tmp/claude-501/-Users-home/c5ebdcf2-e885-4b88-b5af-6c92bb4043b4/scratchpad/f15/h5_audio_cl.orig.cpp	2026-11-17 13:08:37
++++ h5_audio_cl.cpp	2026-11-17 13:08:37
+@@ -749,10 +749,10 @@
+ // ---------------------------------------------------------------- lo que snd*.cpp pide al cliente/sistema (sin TU propia en el harness)
+ bool __cdecl PC_StartWithNoSounds() { return !SD_Xaudio2CanInit(); }   // win_main.cpp sin G_ExitAfterToolComplete (no hay herramientas)
+ void __cdecl Sys_SetSndInitializedEvent() {}                            // nadie espera el evento: el harness es de un hilo
+-bool __cdecl CG_IsShowingZombieMap() { return false; }                  // mapa de zombies del menu de pausa: no existe en el harness
++__attribute__((weak)) bool __cdecl CG_IsShowingZombieMap() { return false; }                  // mapa de zombies del menu de pausa: no existe en el harness
+ // Bandera 32 de la UI del cliente local = cgame activo (SCR_UpdateFrame/CL_Key, y SND_SetEntState solo actualiza entidades con
+ // ella). Con el jugador dentro de la partida esta puesta; el resto de banderas (menus, consola) no existen en el harness.
+-bool __cdecl CL_LocalClient_IsCUIFlagSet(int localClientNum, int flag) { return localClientNum == 0 && flag == 32 && s_init; }
++__attribute__((weak)) bool __cdecl CL_LocalClient_IsCUIFlagSet(int localClientNum, int flag) { return localClientNum == 0 && flag == 32 && s_init; }
+ void __cdecl Voice_StopClientSamples() {}                               // sin chat de voz
+ // Oclusion por trazas (snd_occlusion.cpp, hilo propio con CG_SightTracePoint de cg_world.cpp): sin hilo de oclusion todavia.
+ // cgame/cg_world.cpp CG_SightTracePoint + CG_SightTracePointInternal (no se compila cg_world entero): la traza de vista de

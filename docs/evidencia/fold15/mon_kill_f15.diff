@@ -1,0 +1,4 @@
+21c21
+<   if [ $g -gt $LIM ] || [ $((gpu-base)) -gt $GLIM ] || [ $av -lt 3000 ]; then $A shell "kill -9 $pid" 2>/dev/null; case "$P" in *.*) $A shell "am force-stop $P";; esac; echo "MATADO: Graphics=${g}MB Gpu=${gpu}MB avail=${av}MB"; exit 1; fi
+---
+>   if [ $rss -gt ${RSS_MAX_MB:-1500} ] || [ $g -gt $LIM ] || [ $((gpu-base)) -gt $GLIM ] || [ $av -lt 3000 ]; then $A shell "kill -9 $pid" 2>/dev/null; case "$P" in *.*) $A shell "am force-stop $P";; esac; echo "MATADO: RSS=${rss}MB Graphics=${g}MB Gpu=${gpu}MB avail=${av}MB"; exit 1; fi

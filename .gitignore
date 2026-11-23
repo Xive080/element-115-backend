@@ -1,0 +1,17 @@
+.DS_Store
+out*/
+*.bak*
+__pycache__/
+*.o
+*.a
+*.so
+*.apk
+*.png
+*.jpg
+*.log
+/third_party/
+/zdec/
+/nativeapp/
+/h0/harness2/
+/gamedata*/
+/_cache/

@@ -1,0 +1,20 @@
+--- /private/tmp/claude-501/-Users-home/c5ebdcf2-e885-4b88-b5af-6c92bb4043b4/scratchpad/f15/world_h4.orig.cpp	2026-11-17 13:16:17
++++ world_h4.cpp	2026-11-17 13:33:06
+@@ -407,7 +407,16 @@
+     g_drawn = g_skipped = g_passes = 0;
+     g_cw = w;
+     { Frustum fr; float tx = tanf(fovX * 0.5f * (float)M_PI / 180.0f), ty = tx * (float)H / (float)W;
+-      BspStatic_MakeFrustum(&fr, g_vp.origin, g_vp.axis, tx, ty); CullBatches(g_cullOn ? &fr : 0); }
++      BspStatic_MakeFrustum(&fr, g_vp.origin, g_vp.axis, tx, ty); CullBatches(g_cullOn ? &fr : 0);
++      if (g_cullCheck) { static float la[2] = { 999, 999 }; static int nf; if (fabsf(cam.ang[0] - la[0]) > 0.5f || fabsf(cam.ang[1] - la[1]) > 0.5f || (++nf % 120) == 0) { la[0] = cam.ang[0]; la[1] = cam.ang[1];   // F15: culling del mundo por vista
++          fprintf(stderr, "[F15C] cam (%.0f,%.0f,%.0f) yaw %.1f pitch %.1f: superficies %d/%d lotes %d | matriz ve %d oculta %d | FALSOS DESCARTES %d | conservador %d\n", cam.org[0], cam.org[1], cam.org[2], cam.ang[1], cam.ang[0], g_surfVis, g_surfTot, g_batVis, g_ccClipVisible, g_ccClipHidden, g_ccFalseCull, g_ccMineVisClipHidden);
++          static int listed; if (getenv("F15_MATLIST") && ++listed == 4) for (size_t b = 0; b < g_batches.size(); ++b) if (g_prim[b][0]) {   // F15: lotes visibles de esta vista
++              const GfxSurface *s0 = &g_cw->dpvs.surfaces[g_batches[b].idx[0]];
++              fprintf(stderr, "[F15M] lote %zu mat %s sort %u prim %u n %u (z %.0f..%.0f)\n", b, g_batches[b].m->info.name.get(), (unsigned)g_batches[b].m->info.drawSurf.fields.primarySortKey, g_batches[b].prim, g_prim[b][0], s0->bounds[0][2], s0->bounds[1][2]);
++              for (unsigned short si : g_batches[b].idx) { const GfxSurface *s = &g_cw->dpvs.surfaces[si]; if (s->bounds[1][2] - s->bounds[0][2] < 8 && s->bounds[1][2] < cam.org[2] && s->bounds[1][2] > cam.org[2] - 200 && !ClipOutside(s))
++                  fprintf(stderr, "[F15S]   sup %u lote %zu %s (%.0f,%.0f,%.0f)-(%.0f,%.0f,%.0f)\n", si, b, g_batches[b].m->info.name.get(), s->bounds[0][0], s->bounds[0][1], s->bounds[0][2], s->bounds[1][0], s->bounds[1][1], s->bounds[1][2]); } } } } }
++    { static const char *skm = getenv("F15_SKIPMAT");   // F15: no dibujar los lotes cuyo material contenga alguna de estas subcadenas (separadas por comas)
++      if (skm) for (size_t b = 0; b < g_batches.size(); ++b) { char buf[256]; snprintf(buf, sizeof buf, "%s", skm); for (char *t = strtok(buf, ","); t; t = strtok(0, ",")) if (strstr(g_batches[b].m->info.name.get(), t)) { g_prim[b][0] = 0; break; } } }
+     { static long mb = getenv("H4_MAXBATCH") ? atol(getenv("H4_MAXBATCH")) : 1L << 30, sb = getenv("H4_SKIPBATCH") ? atol(getenv("H4_SKIPBATCH")) : 0;   // diagnostico de memoria
+       for (size_t b = (size_t)sb; b < g_batches.size() && (long)b < sb + mb; ++b) if (g_prim[b][0]) DrawBatch(b, techType); }
+     { extern void H7C_DrawWorldExtra(unsigned char) __attribute__((weak)); if (H7C_DrawWorldExtra) H7C_DrawWorldExtra(techType); }   // OLA 7c: brushmodels/smodels
