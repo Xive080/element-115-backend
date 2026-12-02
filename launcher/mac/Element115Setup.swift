@@ -85,6 +85,18 @@ final class Extractor {
         }
     }
 
+    // Con el enlace los mapas quedan en <gamedata_maps>/<zona>/ y falta la carpeta base (donde esta Five): el motor arranca desde ella.
+    // Se crea con enlaces duros a la carpeta de Five (no ocupa espacio de mas).
+    func ensureBase(dest: String) {
+        if fm.fileExists(atPath: dest + "/zone/Common/code_pre_gfx_mp.ff") { return }
+        let five = ((dest as NSString).deletingLastPathComponent) + "/gamedata_maps/zombie_pentagon"
+        guard fm.fileExists(atPath: five + "/zone") else { ui("No encuentro Five para crear la carpeta base."); return }
+        try? fm.createDirectory(atPath: dest, withIntermediateDirectories: true)
+        let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/cp"); p.arguments = ["-Rl", five + "/.", dest]
+        do { try p.run(); p.waitUntilExit() } catch { ui("No se pudo crear la carpeta base."); return }
+        ui("Carpeta base lista (Five).")
+    }
+
     // Cada mapa vive en <gamedata_maps>/<zona>/ con la misma estructura que la base. Los ficheros son enlaces duros a los ya copiados
     // (no ocupan espacio de mas). Five se queda en la base. Solo se crea la carpeta de un mapa si estan TODOS sus ficheros.
     func linkMaps(dest: String) {
@@ -139,6 +151,7 @@ final class Extractor {
                 if p.terminationStatus != 0 { good = false; self.ui("Se para: el enlace no ha funcionado."); break }
                 self.progress(Double(i + 1) / Double(max(self.catalog.zones.count, 1)))
             }
+            if good && !self.cancelled { self.ensureBase(dest: dest) }
             DispatchQueue.main.async { done(good && !self.cancelled) }
         }
     }
